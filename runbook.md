@@ -103,7 +103,7 @@ Docker Compose version v2.x.x
 > [!TIP]
 > **Docker Desktop settings to change:**
 > - Open Docker Desktop → Settings → Resources
-> - Set Memory to at least **6 GB** (we'll run Kubernetes which is memory-hungry)
+> - Set Memory to at least **8 GB** (Kind + Prometheus/Grafana + ArgoCD + Locust is memory-hungry; 6 GB can cause pods to stay `Pending` or get OOMKilled)
 > - Set CPUs to at least **4**
 > - Click "Apply & Restart"
 
@@ -150,7 +150,7 @@ git version 2.46.x
 ## 0.5 — Create Your GitHub Repository
 
 1. Go to https://github.com/new
-2. Repository name: `devops-db-platform`
+2. Repository name: `database-platform`
 3. Description: `Full DevOps platform — Docker, Kubernetes, Helm, Terraform, CI/CD, GitOps, Monitoring`
 4. Set to **Public** (recruiters need to see this)
 5. ✅ Check "Add a README file"
@@ -158,9 +158,9 @@ git version 2.46.x
 
 **Clone it to your machine:**
 ```powershell
-cd C:\Users\USER\OneDrive\Documents
-git clone https://github.com/YOUR_GITHUB_USERNAME/devops-db-platform.git
-cd devops-db-platform
+cd C:\Users\USER\Documents\Projects
+git clone https://github.com/YOUR_GITHUB_USERNAME/database-platform.git
+cd database-platform
 ```
 
 > [!IMPORTANT]
@@ -171,7 +171,7 @@ cd devops-db-platform
 ## 0.6 — Create the Project Folder Structure
 
 ```powershell
-# Run this from inside the devops-db-platform folder
+# Run this from inside the database-platform folder
 mkdir app
 mkdir tests
 mkdir terraform
@@ -259,7 +259,7 @@ python-dotenv==1.0.1
 
 Install them:
 ```powershell
-cd C:\Users\USER\OneDrive\Documents\devops-db-platform
+cd C:\Users\USER\Documents\Projects\database-platform
 pip install -r app/requirements.txt
 ```
 
@@ -289,12 +289,13 @@ DATABASE_URL = os.getenv(
 )
 
 # Create the database engine (this is the connection pool)
-# pool_size=20 means keep 20 connections ready (like connection pooling in Oracle)
-# max_overflow=10 means allow 10 extra connections during traffic spikes
+# pool_size=5 + max_overflow=5 = up to 10 connections per pod.
+# With HPA maxReplicas=10, that's max 100 connections total — matching
+# PostgreSQL's default max_connections=100 (for larger clusters, add PgBouncer).
 engine = create_engine(
     DATABASE_URL,
-    pool_size=20,
-    max_overflow=10,
+    pool_size=5,
+    max_overflow=5,
     pool_timeout=30,        # Wait max 30s for a connection from the pool
     pool_recycle=1800,       # Recycle connections every 30 mins (prevents stale connections)
     pool_pre_ping=True       # Test connection before using it (like Oracle connection validation)
@@ -340,7 +341,7 @@ def get_db():
 Database models — each class here becomes a table in PostgreSQL.
 This is similar to writing CREATE TABLE statements, but in Python.
 """
-from sqlalchemy import Column, Integer, String, DateTime, Float, Boolean, Text
+from sqlalchemy import Column, Integer, String, DateTime, Float, Text
 from sqlalchemy.sql import func
 from database import Base
 
@@ -590,6 +591,10 @@ def update_server_count_metrics(db):
     """
     Update the server inventory metrics.
     Counts servers by environment and engine type.
+
+    NOTE: With multiple replicas, each pod only updates these gauges when it
+    handles a write request. For exact cluster-wide counts in production, run
+    a background refresh or scrape counts from a single exporter/query.
     """
     try:
         # Total count
@@ -597,14 +602,15 @@ def update_server_count_metrics(db):
         total = result.scalar()
         servers_registered_total.set(total)
 
-        # Count by environment
+        # Clear previous label series so deleted environments/engines don't stay stale
+        servers_by_environment.clear()
         result = db.execute(text(
             "SELECT environment, COUNT(*) FROM servers GROUP BY environment"
         ))
         for row in result:
             servers_by_environment.labels(environment=row[0]).set(row[1])
 
-        # Count by engine
+        servers_by_engine.clear()
         result = db.execute(text(
             "SELECT engine, COUNT(*) FROM servers GROUP BY engine"
         ))
@@ -635,7 +641,6 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Depends, Query
-from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -892,7 +897,7 @@ def decommission_server(server_id: int, db: Session = Depends(get_db)):
     if not server:
         raise HTTPException(status_code=404, detail=f"Server with id {server_id} not found")
 
-    server.status = StatusType.decommissioned
+    server.status = StatusType.decommissioned.value
     db.commit()
     db.refresh(server)
     update_server_count_metrics(db)
@@ -969,11 +974,10 @@ Tests for health check endpoints.
 These run in the CI/CD pipeline to verify the app starts correctly.
 """
 import pytest
-from fastapi.testclient import TestClient
-from unittest.mock import patch, MagicMock
 
-# We need to mock the database before importing the app
-# because the app tries to connect to PostgreSQL on import
+# SQLAlchemy creates the engine lazily (it does not connect on import),
+# though lifespan() will connect when the FastAPI app actually starts.
+# If you later add TestClient tests here, also add `httpx` to test deps.
 import sys
 import os
 
@@ -1076,7 +1080,7 @@ Thumbs.db
 terraform/.terraform/
 terraform/*.tfstate
 terraform/*.tfstate.backup
-terraform/.terraform.lock.hcl
+# Note: commit terraform/.terraform.lock.hcl so provider versions stay reproducible
 
 # Test / Coverage
 htmlcov/
@@ -1094,7 +1098,7 @@ coverage.xml
 
 At this point you should have these files:
 ```
-devops-db-platform/
+database-platform/
 ├── app/
 │   ├── __init__.py
 │   ├── main.py
@@ -1114,7 +1118,7 @@ devops-db-platform/
 
 **Commit your progress:**
 ```powershell
-cd C:\Users\USER\OneDrive\Documents\devops-db-platform
+cd C:\Users\USER\Documents\Projects\database-platform
 git add -A
 git commit -m "feat: add FastAPI application with PostgreSQL models and Prometheus metrics"
 git push origin main
@@ -1304,7 +1308,7 @@ volumes:
 Now the exciting part — let's see it work:
 
 ```powershell
-cd C:\Users\USER\OneDrive\Documents\devops-db-platform
+cd C:\Users\USER\Documents\Projects\database-platform
 
 # Build the Docker image and start both containers
 docker compose up --build
@@ -1319,7 +1323,7 @@ docker compose up --build
  => [stage-1 1/3] FROM python:3.11-slim
  => ...
 [+] Running 3/3
- ✔ Network devops-db-platform_default  Created
+ ✔ Network database-platform_default   Created
  ✔ Container platform-db               Healthy
  ✔ Container platform-app              Started
 platform-app  | INFO:     Started server process [1]
@@ -1341,10 +1345,13 @@ You should see the **Swagger UI** — an interactive API documentation page. Thi
 
 **Let's test each endpoint:**
 
+> [!NOTE]
+> In **Windows PowerShell 5.1**, `curl` is an alias for `Invoke-WebRequest`, which rejects flags like `-X`, `-H`, and `-d`. The examples below use `curl.exe` for simple GETs and `Invoke-RestMethod` for JSON POSTs so they work cleanly out of the box.
+
 ### Test 1: Health Check
 ```powershell
 # Open a NEW PowerShell window (keep the docker one running)
-curl http://localhost:8000/healthz
+curl.exe http://localhost:8000/healthz
 ```
 **Expected output:**
 ```json
@@ -1353,9 +1360,18 @@ curl http://localhost:8000/healthz
 
 ### Test 2: Create a Server
 ```powershell
-curl -X POST http://localhost:8000/api/v1/servers `
-  -H "Content-Type: application/json" `
-  -d '{\"hostname\":\"db-prod-01\",\"engine\":\"postgresql\",\"engine_version\":\"16.4\",\"environment\":\"production\",\"region\":\"ap-south-1\",\"cpu_cores\":8,\"memory_gb\":32,\"storage_gb\":500}'
+$body = @{
+  hostname       = "db-prod-01"
+  engine         = "postgresql"
+  engine_version = "16.4"
+  environment    = "production"
+  region         = "ap-south-1"
+  cpu_cores      = 8
+  memory_gb      = 32
+  storage_gb     = 500
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/v1/servers -ContentType "application/json" -Body $body
 ```
 
 **Expected output:**
@@ -1373,29 +1389,45 @@ curl -X POST http://localhost:8000/api/v1/servers `
 ### Test 3: Create More Servers
 ```powershell
 # Staging Oracle server
-curl -X POST http://localhost:8000/api/v1/servers `
-  -H "Content-Type: application/json" `
-  -d '{\"hostname\":\"db-stg-oracle-01\",\"engine\":\"oracle\",\"engine_version\":\"19c\",\"environment\":\"staging\",\"region\":\"us-east-1\",\"cpu_cores\":4,\"memory_gb\":16,\"storage_gb\":200}'
+$oracle = @{
+  hostname       = "db-stg-oracle-01"
+  engine         = "oracle"
+  engine_version = "19c"
+  environment    = "staging"
+  region         = "us-east-1"
+  cpu_cores      = 4
+  memory_gb      = 16
+  storage_gb     = 200
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/v1/servers -ContentType "application/json" -Body $oracle
 
 # Production Aurora PostgreSQL
-curl -X POST http://localhost:8000/api/v1/servers `
-  -H "Content-Type: application/json" `
-  -d '{\"hostname\":\"aurora-prod-cluster\",\"engine\":\"aurora-postgresql\",\"engine_version\":\"15.4\",\"environment\":\"production\",\"region\":\"ap-south-1\",\"cpu_cores\":16,\"memory_gb\":64,\"storage_gb\":1000}'
+$aurora = @{
+  hostname       = "aurora-prod-cluster"
+  engine         = "aurora-postgresql"
+  engine_version = "15.4"
+  environment    = "production"
+  region         = "ap-south-1"
+  cpu_cores      = 16
+  memory_gb      = 64
+  storage_gb     = 1000
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/v1/servers -ContentType "application/json" -Body $aurora
 ```
 
 ### Test 4: List All Servers
 ```powershell
-curl http://localhost:8000/api/v1/servers
+curl.exe http://localhost:8000/api/v1/servers
 ```
 
 ### Test 5: View Statistics
 ```powershell
-curl http://localhost:8000/api/v1/stats
+curl.exe http://localhost:8000/api/v1/stats
 ```
 
 ### Test 6: Check Prometheus Metrics
 ```powershell
-curl http://localhost:8000/metrics
+curl.exe http://localhost:8000/metrics
 ```
 **Expected output (you'll see lots of text like this):**
 ```
@@ -1745,7 +1777,7 @@ postgres_version = "16"
 > ```
 
 ```powershell
-cd C:\Users\USER\OneDrive\Documents\devops-db-platform\terraform
+cd C:\Users\USER\Documents\Projects\database-platform\terraform
 
 # Step 1: Initialize Terraform (downloads the Docker provider)
 terraform init
@@ -1878,7 +1910,7 @@ You should now understand:
 
 **Commit your progress:**
 ```powershell
-cd C:\Users\USER\OneDrive\Documents\devops-db-platform
+cd C:\Users\USER\Documents\Projects\database-platform
 git add -A
 git commit -m "feat: add Terraform IaC for PostgreSQL infrastructure"
 git push origin main
@@ -1967,7 +1999,7 @@ nodes:
 
 **Create the cluster:**
 ```powershell
-cd C:\Users\USER\OneDrive\Documents\devops-db-platform
+cd C:\Users\USER\Documents\Projects\database-platform
 
 kind create cluster --config kind-cluster.yaml --name devops-lab
 ```
@@ -2001,7 +2033,22 @@ devops-lab-worker2         Ready    <none>          30s   v1.31.x
 **🎉 You now have a running Kubernetes cluster!**
 
 > [!WARNING]
-> If `kind create cluster` fails with memory errors, open Docker Desktop → Settings → Resources and increase Memory to 6-8 GB.
+> If `kind create cluster` fails with memory errors, open Docker Desktop → Settings → Resources and increase Memory to 8 GB+.
+
+**Install `metrics-server` (required for HPA):**
+
+> Kind does not include `metrics-server` by default. Without it, `kubectl get hpa` shows `<unknown>/70%` and never auto-scales. On Kind, `metrics-server` also needs `--kubelet-insecure-tls` because Kind uses self-signed kubelet certs.
+
+```powershell
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+
+# Patch metrics-server to accept Kind's self-signed kubelet certificates
+kubectl patch deployment metrics-server -n kube-system --type='json' `
+  -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+
+# Wait until metrics-server is ready
+kubectl rollout status deployment/metrics-server -n kube-system
+```
 
 ---
 
@@ -2059,7 +2106,7 @@ app:
     repository: devops-platform    # Docker image name
     tag: v1                        # Docker image tag
     pullPolicy: IfNotPresent       # Don't pull from registry if image exists locally
-  replicas: 2                      # Number of app pods to run
+  replicas: 2                      # Used when autoscaling.enabled is false
   port: 8000                       # Port the app listens on
 
   # Resource limits — how much CPU/memory each pod can use
@@ -2336,7 +2383,9 @@ metadata:
   labels:
     {{- include "devops-platform.labels" . | nindent 4 }}
 spec:
+  {{- if not .Values.app.autoscaling.enabled }}
   replicas: {{ .Values.app.replicas }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "devops-platform.selectorLabels" . | nindent 6 }}
@@ -2365,6 +2414,11 @@ spec:
           ports:
             - containerPort: {{ .Values.app.port }}
               protocol: TCP
+
+          # Load non-sensitive config from the ConfigMap
+          envFrom:
+            - configMapRef:
+                name: {{ .Values.app.name }}-config
 
           # Get the database URL from the Secret
           env:
@@ -2422,7 +2476,8 @@ metadata:
 spec:
   type: {{ .Values.service.type }}
   ports:
-    - port: 80                           # Internal cluster port
+    - name: http                         # Named so ServiceMonitor can target port: http
+      port: 80                           # Internal cluster port
       targetPort: {{ .Values.app.port }} # Route to the app's port
       nodePort: {{ .Values.service.nodePort }}  # External access port
       protocol: TCP
@@ -2476,7 +2531,7 @@ spec:
 ## 4.6 — Deploy with Helm
 
 ```powershell
-cd C:\Users\USER\OneDrive\Documents\devops-db-platform
+cd C:\Users\USER\Documents\Projects\database-platform
 
 # First, let's validate the Helm templates (dry run)
 helm template platform helm/devops-platform
@@ -2529,7 +2584,7 @@ kubectl get hpa
 
 **Test the app through Kubernetes:**
 ```powershell
-curl http://localhost:30080/healthz
+curl.exe http://localhost:30080/healthz
 ```
 
 **Expected:**
@@ -2728,8 +2783,18 @@ spec:
             - containerPort: 9187
               name: metrics
           env:
-            - name: DATA_SOURCE_NAME
-              value: "postgresql://devops:devops123@platform-postgres:5432/platform?sslmode=disable"
+            - name: DATA_SOURCE_URI
+              value: "platform-postgres:5432/platform?sslmode=disable"
+            - name: DATA_SOURCE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: devops-platform-db-secret
+                  key: POSTGRES_USER
+            - name: DATA_SOURCE_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: devops-platform-db-secret
+                  key: POSTGRES_PASSWORD
           resources:
             requests:
               cpu: 50m
@@ -2824,11 +2889,11 @@ kubectl apply -f kubernetes/service-monitors.yaml
 ```
 
 > [!TIP]
-> **Alternative approach if ServiceMonitor doesn't work:** You can also add scrape targets using Prometheus annotations on the pods (which we already added in Phase 4 in the deployment.yaml). To verify Prometheus is scraping, port-forward to the Prometheus UI:
+> **Verifying Prometheus scraping:** Port-forward to the Prometheus UI:
 > ```powershell
 > kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9090:9090
 > ```
-> Then open http://localhost:9090/targets — all targets should show "UP".
+> Then open http://localhost:9090/targets — both `devops-platform-monitor` and `postgres-exporter-monitor` targets should show "UP". Note that `kube-prometheus-stack` ignores `prometheus.io/scrape` pod annotations by default; it discovers targets via `ServiceMonitor` / `PodMonitor` resources (which require the `release: monitoring` label and matching Service port names like `http` and `metrics`).
 
 ---
 
@@ -2908,6 +2973,9 @@ Create a new dashboard with these panels:
 > - Dashboard ID `1860` → Node Exporter (system metrics)
 > - Data source: select "Prometheus"
 
+> [!TIP]
+> **Persist your dashboards:** Dashboards created manually in the Grafana UI are lost if the Grafana pod restarts. Once you're happy with them, export each dashboard (Share → Export → Save to file) into `monitoring/` so you can re-import them or provision them via ConfigMap later.
+
 ---
 
 ## 5.6 — Generate Some Data for the Dashboards
@@ -2927,7 +2995,7 @@ $servers = @(
 )
 
 foreach ($s in $servers) {
-    curl -X POST http://localhost:30080/api/v1/servers -H "Content-Type: application/json" -d $s
+    Invoke-RestMethod -Method Post -Uri http://localhost:30080/api/v1/servers -ContentType "application/json" -Body $s
     Start-Sleep -Milliseconds 500
 }
 ```
@@ -3005,7 +3073,7 @@ on:
 # Environment variables shared across all jobs
 env:
   REGISTRY: ghcr.io                           # GitHub Container Registry
-  IMAGE_NAME: ${{ github.repository }}         # your-username/devops-db-platform
+  IMAGE_NAME: ${{ github.repository }}         # your-username/database-platform
 
 jobs:
   # ─────────────────────────────────────────────────────
@@ -3135,7 +3203,8 @@ Now go to your GitHub repository in the browser:
 **Expected:** You'll see three jobs: Lint → Test → Build, each with green checkmarks.
 
 > [!TIP]
-> If the test job fails, it's likely because the tests try to import modules that need PostgreSQL. Check the error logs in the Actions tab and adjust the tests accordingly. The schema validation tests should pass regardless.
+> - If the test job fails, check the error logs in the Actions tab. The schema validation tests should pass regardless. If you later expand `tests/test_health.py` to use FastAPI's `TestClient`, add `httpx` to the `pip install` step.
+> - Packages pushed to `ghcr.io` default to **private** visibility until you make them public in GitHub (Packages → Package settings → Change visibility). Also note that Phase 4/7 still uses the local `devops-platform:v1` image loaded into Kind — to deploy CI-built images instead, update `app.image.repository` and `app.image.tag` in `helm/devops-platform/values.yaml` to point to `ghcr.io/YOUR_GITHUB_USERNAME/database-platform`.
 
 ---
 
@@ -3244,13 +3313,22 @@ spec:
 
   source:
     # Point to YOUR GitHub repo (change this!)
-    repoURL: https://github.com/YOUR_GITHUB_USERNAME/devops-db-platform.git
+    repoURL: https://github.com/YOUR_GITHUB_USERNAME/database-platform.git
     targetRevision: main           # Watch the main branch
     path: helm/devops-platform     # Path to the Helm chart in the repo
+    helm:
+      releaseName: platform
 
   destination:
     server: https://kubernetes.default.svc    # Deploy to this cluster
     namespace: default
+
+  # Ignore replica count diffs so selfHeal doesn't fight the HPA
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
 
   syncPolicy:
     automated:
@@ -3261,7 +3339,11 @@ spec:
 ```
 
 > [!IMPORTANT]
-> **Replace `YOUR_GITHUB_USERNAME` in the `repoURL` field** with your actual GitHub username before applying!
+> - **Replace `YOUR_GITHUB_USERNAME` in the `repoURL` field** with your actual GitHub username before applying.
+> - **Uninstall the manual Phase 4 Helm release first** so ArgoCD owns the resources cleanly without conflicts:
+>   ```powershell
+>   helm uninstall platform
+>   ```
 
 **Apply it:**
 ```powershell
@@ -3276,12 +3358,12 @@ kubectl apply -f argocd/application.yaml
 
 Let's prove that ArgoCD auto-deploys changes:
 
-1. **Edit** `helm/devops-platform/values.yaml` — change `replicas: 2` to `replicas: 3`
+1. **Edit** `helm/devops-platform/values.yaml` — change `autoscaling.minReplicas: 2` to `minReplicas: 3` (this works cleanly while HPA is enabled)
 
 2. **Commit and push:**
    ```powershell
    git add -A
-   git commit -m "scale: increase app replicas to 3"
+   git commit -m "scale: increase minReplicas to 3"
    git push origin main
    ```
 
@@ -3293,7 +3375,7 @@ Let's prove that ArgoCD auto-deploys changes:
    ```
    You should now see **3** app pods instead of 2.
 
-**Change it back to 2 replicas, commit and push again.**
+**Change `minReplicas` back to `2`, commit and push again.**
 
 ---
 
@@ -3398,7 +3480,7 @@ class PlatformUser(HttpUser):
 
 **Run the load test:**
 ```powershell
-cd C:\Users\USER\OneDrive\Documents\devops-db-platform
+cd C:\Users\USER\Documents\Projects\database-platform
 locust -f loadtest/locustfile.py --host=http://localhost:30080
 ```
 
@@ -3437,7 +3519,7 @@ devops-platform-hpa      Deployment/devops-platform   65%/70%    2         10   
 ```
 
 > [!NOTE]
-> HPA might take a few minutes to react. If CPU stays below 70%, increase the Locust user count to 100 or 200. The auto-scaler checks metrics every 15-30 seconds and needs sustained high usage before scaling.
+> HPA requires `metrics-server` (installed in Phase 4.3) and may take a few minutes to react. If `TARGETS` shows `<unknown>/70%`, verify `kubectl get pods -n kube-system -l k8s-app=metrics-server` is running. If CPU stays below 70%, increase the Locust user count to 100 or 200.
 
 ---
 
@@ -3488,6 +3570,8 @@ git push origin main
 ## 9.1 — Create a Makefile
 
 > A Makefile lets you run complex commands with simple shortcuts like `make deploy`. Recruiters love seeing this — it shows you care about developer experience.
+>
+> **On Windows:** `make` isn't installed by default, and this Makefile uses bash syntax (`grep`, `|| true`, `$$`). Run it from **Git Bash** or **WSL** (after installing `make`, e.g., `choco install make` or `sudo apt install make`).
 
 **📄 File: `Makefile`**
 ```makefile
@@ -3511,6 +3595,7 @@ monitor: ## Install Prometheus + Grafana monitoring stack
 	helm repo update
 	helm install monitoring prometheus-community/kube-prometheus-stack --namespace monitoring --create-namespace --set grafana.service.type=NodePort --set grafana.service.nodePort=30090 --set grafana.adminPassword=admin123 || true
 	kubectl apply -f kubernetes/postgres-exporter.yaml
+	kubectl apply -f kubernetes/service-monitors.yaml
 
 gitops: ## Install ArgoCD and configure GitOps
 	kubectl create namespace argocd || true
