@@ -1,0 +1,135 @@
+# ═══════════════════════════════════════════════════════════════════
+# CI/CD PIPELINE
+#
+# This runs automatically when you push code to GitHub.
+#
+# Pipeline stages:
+# 1. LINT — Check code style (flake8)
+# 2. TEST — Run unit tests with a real PostgreSQL database
+# 3. BUILD — Build Docker image and push to GitHub Container Registry
+#
+# The pipeline runs on GitHub's free servers — no cost for public repos.
+# ═══════════════════════════════════════════════════════════════════
+
+name: CI/CD Pipeline
+
+# When should this pipeline run?
+on:
+  push:
+    branches: [main]        # Run on every push to main
+  pull_request:
+    branches: [main]        # Run on every PR targeting main
+
+# Environment variables shared across all jobs
+env:
+  REGISTRY: ghcr.io                           # GitHub Container Registry
+  IMAGE_NAME: ${{ github.repository }}         # your-username/database-platform
+
+jobs:
+  # ─────────────────────────────────────────────────────
+  # JOB 1: LINT — Code Quality Checks
+  # ─────────────────────────────────────────────────────
+  lint:
+    name: "🔍 Code Quality"
+    runs-on: ubuntu-latest       # Run on a free Ubuntu server provided by GitHub
+
+    steps:
+      # Step 1: Check out the code from the repository
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Step 2: Set up Python
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Step 3: Install linting tools
+      - name: Install linters
+        run: pip install flake8
+
+      # Step 4: Run flake8 (checks for syntax errors and style issues)
+      - name: Run flake8
+        run: flake8 app/ --max-line-length=120 --ignore=E501,W503
+
+  # ─────────────────────────────────────────────────────
+  # JOB 2: TEST — Unit Tests with Real PostgreSQL
+  # ─────────────────────────────────────────────────────
+  test:
+    name: "🧪 Unit Tests"
+    runs-on: ubuntu-latest
+    needs: lint                  # Only run if linting passes
+
+    # GitHub Actions can spin up service containers!
+    # This starts a real PostgreSQL database for our tests.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r app/requirements.txt
+          pip install pytest pytest-cov
+
+      - name: Run tests
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/test_db
+        run: |
+          cd app && python -c "from database import Base, engine; Base.metadata.create_all(bind=engine)"
+          cd .. && pytest tests/ -v --tb=short
+
+  # ─────────────────────────────────────────────────────
+  # JOB 3: BUILD — Build and Push Docker Image
+  # ─────────────────────────────────────────────────────
+  build-and-push:
+    name: "🐳 Build & Push Image"
+    runs-on: ubuntu-latest
+    needs: test                  # Only run if tests pass
+    # Only build on push to main (not on PRs)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    permissions:
+      contents: read
+      packages: write            # Needed to push to GitHub Container Registry
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Log into GitHub Container Registry
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}    # Auto-provided by GitHub
+
+      # Build and push the Docker image
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
