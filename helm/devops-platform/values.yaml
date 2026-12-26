@@ -1,0 +1,73 @@
+# ═══════════════════════════════════════════════════════════════════
+# VALUES — all configurable parameters for this Helm chart
+#
+# Think of this as a parameter file. The templates reference these
+# values using {{ .Values.xxx }} syntax.
+#
+# You can override these with:
+#   helm install myapp ./chart -f custom-values.yaml
+#   helm install myapp ./chart --set app.replicas=5
+# ═══════════════════════════════════════════════════════════════════
+
+# --- Application Settings ---
+app:
+  name: devops-platform
+  image:
+    repository: devops-platform    # Docker image name
+    tag: v1                        # Docker image tag
+    pullPolicy: IfNotPresent       # Don't pull from registry if image exists locally
+  replicas: 2                      # Used when autoscaling.enabled is false
+  port: 8000                       # Port the app listens on
+
+  # Resource limits — how much CPU/memory each pod can use
+  # This is like setting resource limits in cgroups or Oracle SGA/PGA
+  resources:
+    requests:                      # Minimum guaranteed resources
+      cpu: 100m                    # 100 millicores = 0.1 CPU core
+      memory: 128Mi                # 128 megabytes
+    limits:                        # Maximum allowed resources
+      cpu: 500m                    # 0.5 CPU core
+      memory: 256Mi                # 256 megabytes
+
+  # Horizontal Pod Autoscaler settings
+  autoscaling:
+    enabled: true
+    minReplicas: 2                 # Never go below 2 pods
+    maxReplicas: 10                # Never go above 10 pods
+    targetCPUPercent: 70           # Add pods when CPU > 70%
+
+  # Health check settings
+  healthcheck:
+    liveness:
+      path: /healthz
+      initialDelaySeconds: 15      # Wait 15s before first check (app needs to start)
+      periodSeconds: 10            # Check every 10s
+    readiness:
+      path: /readyz
+      initialDelaySeconds: 5       # Check sooner for readiness
+      periodSeconds: 5
+
+# --- PostgreSQL Settings ---
+postgres:
+  name: platform-postgres
+  image:
+    repository: postgres
+    tag: "16"
+  port: 5432
+  database: platform
+  user: devops
+  password: devops123              # In production, use K8s Secrets from a vault!
+  storage:
+    size: 1Gi                      # 1 gigabyte persistent volume
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# --- Service Settings ---
+service:
+  type: NodePort                   # Expose outside the cluster via a port on the node
+  nodePort: 30080                  # Access at http://localhost:30080

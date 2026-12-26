@@ -1,0 +1,7 @@
+# Chart metadata — describes this Helm package
+apiVersion: v2
+name: devops-platform
+description: Database server inventory platform with full observability
+type: application
+version: 1.0.0        # Chart version (changes when you modify the chart)
+appVersion: "1.0.0"   # App version (changes when you modify the app code)

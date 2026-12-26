@@ -1,0 +1,37 @@
+# ═══════════════════════════════════════════════════════════════════
+# HORIZONTAL POD AUTOSCALER (HPA)
+#
+# What is HPA?
+# It watches your pods' CPU/memory usage. When usage exceeds a
+# threshold, it automatically creates MORE pods. When usage drops,
+# it removes pods.
+#
+# This is like AWS Auto Scaling Groups but for Kubernetes pods.
+#
+# Example:
+#   Normal traffic → 2 pods (70% CPU)
+#   Traffic spike  → CPU goes to 90% → HPA adds pods → 5 pods (60% CPU)
+#   Traffic drops  → CPU goes to 30% → HPA removes pods → back to 2
+# ═══════════════════════════════════════════════════════════════════
+{{- if .Values.app.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .Values.app.name }}-hpa
+  labels:
+    {{- include "devops-platform.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .Values.app.name }}
+  minReplicas: {{ .Values.app.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.app.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.app.autoscaling.targetCPUPercent }}
+{{- end }}

@@ -1,0 +1,21 @@
+# ═══════════════════════════════════════════════════════════════════
+# CONFIGMAP — stores non-sensitive configuration
+#
+# What is a ConfigMap?
+# It's like environment variables, but managed by Kubernetes.
+# If you need to change a config value, you update the ConfigMap
+# and restart the pods — no need to rebuild the Docker image.
+# ═══════════════════════════════════════════════════════════════════
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.app.name }}-config
+  labels:
+    {{- include "devops-platform.labels" . | nindent 4 }}
+data:
+  APP_NAME: {{ .Values.app.name }}
+  APP_PORT: "{{ .Values.app.port }}"
+  DB_HOST: {{ .Values.postgres.name }}
+  DB_PORT: "{{ .Values.postgres.port }}"
+  DB_NAME: {{ .Values.postgres.database }}
+  LOG_LEVEL: "INFO"

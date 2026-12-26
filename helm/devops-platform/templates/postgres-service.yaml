@@ -1,0 +1,28 @@
+# ═══════════════════════════════════════════════════════════════════
+# POSTGRESQL SERVICE
+#
+# What is a Service?
+# Pods get random IP addresses that change when they restart.
+# A Service gives pods a stable DNS name.
+#
+# Other pods can reach PostgreSQL at: platform-postgres:5432
+# (using the service name as the hostname)
+# This is like a DNS entry or a TNS alias.
+# ═══════════════════════════════════════════════════════════════════
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.postgres.name }}
+  labels:
+    {{- include "devops-platform.labels" . | nindent 4 }}
+    component: database
+spec:
+  # ClusterIP = only accessible from inside the cluster
+  # (you don't want your database exposed to the internet!)
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.postgres.port }}
+      targetPort: {{ .Values.postgres.port }}
+      protocol: TCP
+  selector:
+    app: {{ .Values.postgres.name }}
