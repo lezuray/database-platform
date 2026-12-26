@@ -32,7 +32,7 @@ app:
   # Horizontal Pod Autoscaler settings
   autoscaling:
     enabled: true
-    minReplicas: 3                 # Never go below 2 pods
+    minReplicas: 2                 # Never go below 2 pods
     maxReplicas: 10                # Never go above 10 pods
     targetCPUPercent: 70           # Add pods when CPU > 70%
 
