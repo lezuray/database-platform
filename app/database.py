@@ -4,7 +4,7 @@ Think of this as your connection pool configuration — similar to how you'd
 configure a TNS entry + connection pool in Oracle.
 """
 import os
-from sqlalchemy import create_engine 
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 
 # Read the database URL from environment variable
@@ -37,12 +37,13 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 # Base class for all database models (tables)
 Base = declarative_base()
 
+
 def get_db():
     """
     This function is called by FastAPI for every request that needs the database.
     It creates a session, gives it to the request, and closes it when done.
     This pattern is called "dependency injection" — FastAPI handles the lifecycle.
-    
+
     Similar to how you'd do:
         conn = pool.get_connection()
         try:

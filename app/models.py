@@ -6,13 +6,14 @@ from sqlalchemy import Column, Integer, String, DateTime, Float, Text
 from sqlalchemy.sql import func
 from database import Base
 
+
 class Server(Base):
     """
     Represents a database server in our inventory.
     This is modeled after the kind of inventory tracking you already do at work!
-    
+
     When SQLAlchemy sees this class, it creates this table:
-    
+
     CREATE TABLE servers (
         id SERIAL PRIMARY KEY,
         hostname VARCHAR(255) NOT NULL UNIQUE,

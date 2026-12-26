@@ -40,6 +40,8 @@ logger = logging.getLogger("devops-platform")
 # What is a "lifespan"? It's code that runs when the app STARTS
 # and when the app STOPS. We use it to create database tables on startup.
 # ═══════════════════════════════════════════════════════════════════
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Runs on app startup and shutdown."""
@@ -73,14 +75,15 @@ Instrumentator().instrument(app).expose(app, endpoint="/metrics")
 # ═══════════════════════════════════════════════════════════════════
 # HEALTH CHECK ENDPOINTS
 # These are used by Kubernetes to know if the app is alive and ready.
-# 
+#
 # Liveness Probe (/healthz):  "Is the app process running?"
 #   → If this fails, Kubernetes RESTARTS the pod
-# 
+#
 # Readiness Probe (/readyz):  "Can the app handle traffic?"
 #   → If this fails, Kubernetes STOPS sending traffic to this pod
 #     (but doesn't restart it)
 # ═══════════════════════════════════════════════════════════════════
+
 
 @app.get("/healthz", response_model=HealthResponse, tags=["Health"])
 def health_check(db: Session = Depends(get_db)):
@@ -102,6 +105,7 @@ def health_check(db: Session = Depends(get_db)):
         logger.error(f"Health check failed: {e}")
         db_errors_total.labels(error_type="health_check").inc()
         raise HTTPException(status_code=503, detail=f"Database unavailable: {str(e)}")
+
 
 @app.get("/readyz", tags=["Health"])
 def readiness_check(db: Session = Depends(get_db)):
@@ -126,11 +130,12 @@ def readiness_check(db: Session = Depends(get_db)):
 # These manage database server inventory records.
 # ═══════════════════════════════════════════════════════════════════
 
+
 @app.post("/api/v1/servers", response_model=ServerResponse, status_code=201, tags=["Servers"])
 def create_server(server: ServerCreate, db: Session = Depends(get_db)):
     """
     Register a new database server in the inventory.
-    
+
     This is like adding a new entry to your database inventory sheet at work.
     """
     start_time = time.time()
@@ -165,6 +170,7 @@ def create_server(server: ServerCreate, db: Session = Depends(get_db)):
         logger.error(f"Failed to create server: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @app.get("/api/v1/servers", response_model=list[ServerResponse], tags=["Servers"])
 def list_servers(
     environment: str = Query(None, description="Filter by environment"),
@@ -195,6 +201,7 @@ def list_servers(
 
     return servers
 
+
 @app.get("/api/v1/servers/{server_id}", response_model=ServerResponse, tags=["Servers"])
 def get_server(server_id: int, db: Session = Depends(get_db)):
     """Get a specific server by ID."""
@@ -202,6 +209,7 @@ def get_server(server_id: int, db: Session = Depends(get_db)):
     if not server:
         raise HTTPException(status_code=404, detail=f"Server with id {server_id} not found")
     return server
+
 
 @app.put("/api/v1/servers/{server_id}", response_model=ServerResponse, tags=["Servers"])
 def update_server(server_id: int, server_update: ServerUpdate, db: Session = Depends(get_db)):
@@ -229,6 +237,7 @@ def update_server(server_id: int, server_update: ServerUpdate, db: Session = Dep
         db_errors_total.labels(error_type="update_error").inc()
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @app.delete("/api/v1/servers/{server_id}", tags=["Servers"])
 def delete_server(server_id: int, db: Session = Depends(get_db)):
     """
@@ -246,6 +255,7 @@ def delete_server(server_id: int, db: Session = Depends(get_db)):
 
     logger.info(f"🗑️ Deleted server: {hostname}")
     return {"message": f"Server '{hostname}' deleted successfully"}
+
 
 @app.patch("/api/v1/servers/{server_id}/decommission", response_model=ServerResponse, tags=["Servers"])
 def decommission_server(server_id: int, db: Session = Depends(get_db)):
@@ -268,6 +278,7 @@ def decommission_server(server_id: int, db: Session = Depends(get_db)):
 # ═══════════════════════════════════════════════════════════════════
 # STATISTICS ENDPOINT
 # ═══════════════════════════════════════════════════════════════════
+
 
 @app.get("/api/v1/stats", tags=["Statistics"])
 def get_statistics(db: Session = Depends(get_db)):

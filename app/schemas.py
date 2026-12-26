@@ -14,6 +14,7 @@ from typing import Optional
 from datetime import datetime
 from enum import Enum
 
+
 class EngineType(str, Enum):
     """Allowed database engine types"""
     postgresql = "postgresql"
@@ -22,6 +23,7 @@ class EngineType(str, Enum):
     aurora_postgresql = "aurora-postgresql"
     aurora_mysql = "aurora-mysql"
 
+
 class EnvironmentType(str, Enum):
     """Allowed environment types"""
     production = "production"
@@ -29,11 +31,13 @@ class EnvironmentType(str, Enum):
     development = "development"
     dr = "dr"
 
+
 class StatusType(str, Enum):
     """Allowed server statuses"""
     active = "active"
     maintenance = "maintenance"
     decommissioned = "decommissioned"
+
 
 class ServerCreate(BaseModel):
     """
@@ -52,6 +56,7 @@ class ServerCreate(BaseModel):
     storage_gb: Optional[float] = Field(None, ge=1, le=100000, examples=[500.0])
     notes: Optional[str] = Field(None, examples=["Primary production database"])
 
+
 class ServerUpdate(BaseModel):
     """Schema for updating a server (PUT request body). All fields optional."""
     hostname: Optional[str] = Field(None, min_length=1, max_length=255)
@@ -65,6 +70,7 @@ class ServerUpdate(BaseModel):
     memory_gb: Optional[float] = Field(None, ge=0.5, le=4096)
     storage_gb: Optional[float] = Field(None, ge=1, le=100000)
     notes: Optional[str] = None
+
 
 class ServerResponse(BaseModel):
     """Schema for server responses (what the API returns)."""
@@ -85,6 +91,7 @@ class ServerResponse(BaseModel):
 
     class Config:
         from_attributes = True     # Allows converting SQLAlchemy models to Pydantic schemas
+
 
 class HealthResponse(BaseModel):
     """Schema for the health check endpoint."""
