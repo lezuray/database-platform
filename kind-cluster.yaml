@@ -1,0 +1,27 @@
+# Kind cluster configuration
+# This creates a 3-node cluster inside Docker containers:
+#   - 1 control-plane node (the brain of K8s)
+#   - 2 worker nodes (where your apps actually run)
+#
+# extraPortMappings: maps ports from the cluster to your localhost
+# so you can access apps from your browser.
+
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # App will be accessible at http://localhost:30080
+      - containerPort: 30080
+        hostPort: 30080
+        protocol: TCP
+      # Grafana will be at http://localhost:30090
+      - containerPort: 30090
+        hostPort: 30090
+        protocol: TCP
+      # ArgoCD will be at https://localhost:30100
+      - containerPort: 30100
+        hostPort: 30100
+        protocol: TCP
+  - role: worker
+  - role: worker

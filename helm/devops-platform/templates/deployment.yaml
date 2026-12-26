@@ -1,0 +1,89 @@
+# ═══════════════════════════════════════════════════════════════════
+# APP DEPLOYMENT
+#
+# What is a Deployment?
+# It manages your app pods. You tell it "I want 2 replicas" and K8s
+# ensures 2 copies of your app are ALWAYS running.
+# If one crashes → K8s starts a replacement automatically.
+# If you push a new image → K8s does a rolling update (zero downtime).
+# ═══════════════════════════════════════════════════════════════════
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.app.name }}
+  labels:
+    {{- include "devops-platform.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.app.autoscaling.enabled }}
+  replicas: {{ .Values.app.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "devops-platform.selectorLabels" . | nindent 6 }}
+
+  # Rolling update strategy — zero downtime deployments
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0            # Never take down a pod before a new one is ready
+      maxSurge: 1                  # Create 1 new pod, then remove 1 old pod
+
+  template:
+    metadata:
+      labels:
+        {{- include "devops-platform.selectorLabels" . | nindent 8 }}
+      annotations:
+        # Prometheus will auto-discover and scrape this pod's metrics
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "{{ .Values.app.port }}"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: {{ .Values.app.name }}
+          image: "{{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}"
+          imagePullPolicy: {{ .Values.app.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.app.port }}
+              protocol: TCP
+
+          # Load non-sensitive config from the ConfigMap
+          envFrom:
+            - configMapRef:
+                name: {{ .Values.app.name }}-config
+
+          # Get the database URL from the Secret
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.app.name }}-db-secret
+                  key: DATABASE_URL
+
+          # Resource limits
+          resources:
+            requests:
+              cpu: {{ .Values.app.resources.requests.cpu }}
+              memory: {{ .Values.app.resources.requests.memory }}
+            limits:
+              cpu: {{ .Values.app.resources.limits.cpu }}
+              memory: {{ .Values.app.resources.limits.memory }}
+
+          # Liveness probe — "Is the app alive?"
+          # If this fails 3 times, K8s RESTARTS the pod
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.app.healthcheck.liveness.path }}
+              port: {{ .Values.app.port }}
+            initialDelaySeconds: {{ .Values.app.healthcheck.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.app.healthcheck.liveness.periodSeconds }}
+            failureThreshold: 3
+
+          # Readiness probe — "Can the app handle traffic?"
+          # If this fails, K8s STOPS routing traffic to this pod
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.app.healthcheck.readiness.path }}
+              port: {{ .Values.app.port }}
+            initialDelaySeconds: {{ .Values.app.healthcheck.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.app.healthcheck.readiness.periodSeconds }}
+            failureThreshold: 3

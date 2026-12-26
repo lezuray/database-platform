@@ -1,0 +1,23 @@
+# ═══════════════════════════════════════════════════════════════════
+# APP SERVICE
+#
+# This creates a stable network endpoint for the app.
+# NodePort type means: accessible from outside the cluster
+# at http://localhost:30080
+# ═══════════════════════════════════════════════════════════════════
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.app.name }}
+  labels:
+    {{- include "devops-platform.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - name: http                         # Named so ServiceMonitor can target port: http
+      port: 80                           # Internal cluster port
+      targetPort: {{ .Values.app.port }} # Route to the app's port
+      nodePort: {{ .Values.service.nodePort }}  # External access port
+      protocol: TCP
+  selector:
+    {{- include "devops-platform.selectorLabels" . | nindent 4 }}

@@ -1,0 +1,93 @@
+# ═══════════════════════════════════════════════════════════════════
+# POSTGRESQL STATEFULSET
+#
+# What is a StatefulSet? (vs a Deployment)
+# 
+# A Deployment creates pods that are interchangeable — pod-1 and pod-2
+# are identical. If one dies, a new one takes its place. Great for apps.
+#
+# A StatefulSet creates pods with IDENTITY — each pod gets:
+# - A stable hostname (postgres-0, postgres-1)
+# - Its own persistent volume (data survives restarts)
+# - Ordered startup (postgres-0 starts before postgres-1)
+#
+# Databases MUST use StatefulSets because they need persistent storage
+# and stable network identities (think Oracle RAC nodes).
+# ═══════════════════════════════════════════════════════════════════
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Values.postgres.name }}
+  labels:
+    {{- include "devops-platform.labels" . | nindent 4 }}
+    component: database
+spec:
+  serviceName: {{ .Values.postgres.name }}
+  replicas: 1                            # Single PostgreSQL instance
+  selector:
+    matchLabels:
+      app: {{ .Values.postgres.name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.postgres.name }}
+    spec:
+      containers:
+        - name: postgres
+          image: "{{ .Values.postgres.image.repository }}:{{ .Values.postgres.image.tag }}"
+          ports:
+            - containerPort: {{ .Values.postgres.port }}
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.app.name }}-db-secret
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.app.name }}-db-secret
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              value: {{ .Values.postgres.database }}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+          resources:
+            requests:
+              cpu: {{ .Values.postgres.resources.requests.cpu }}
+              memory: {{ .Values.postgres.resources.requests.memory }}
+            limits:
+              cpu: {{ .Values.postgres.resources.limits.cpu }}
+              memory: {{ .Values.postgres.resources.limits.memory }}
+          # Liveness: is PostgreSQL process alive?
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - {{ .Values.postgres.user }}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          # Readiness: can PostgreSQL accept connections?
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - {{ .Values.postgres.user }}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+
+  # PersistentVolumeClaim template — requests storage from the cluster
+  # Kind provides a default StorageClass that creates local volumes
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-data
+      spec:
+        accessModes: ["ReadWriteOnce"]    # Only one pod can write at a time
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storage.size }}
