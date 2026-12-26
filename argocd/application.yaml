@@ -1,0 +1,45 @@
+# ═══════════════════════════════════════════════════════════════════
+# ARGOCD APPLICATION
+#
+# This tells ArgoCD:
+# "Watch this Git repo. Whenever the Helm chart changes,
+#  automatically update the Kubernetes cluster to match."
+#
+# syncPolicy.automated means:
+# - prune: true    → Delete resources that are no longer in Git
+# - selfHeal: true → If someone manually changes something in K8s,
+#                     revert it back to match Git
+# ═══════════════════════════════════════════════════════════════════
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: devops-platform
+  namespace: argocd
+spec:
+  project: default
+
+  source:
+    # Point to YOUR GitHub repo (change this!)
+    repoURL: https://github.com/lezuray/database-platform.git
+    targetRevision: main           # Watch the main branch
+    path: helm/devops-platform     # Path to the Helm chart in the repo
+    helm:
+      releaseName: platform
+
+  destination:
+    server: https://kubernetes.default.svc    # Deploy to this cluster
+    namespace: default
+
+  # Ignore replica count diffs so selfHeal doesn't fight the HPA
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
+
+  syncPolicy:
+    automated:
+      prune: true         # Remove K8s resources not in Git
+      selfHeal: true      # Fix manual changes automatically
+    syncOptions:
+      - CreateNamespace=true
