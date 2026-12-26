@@ -1,0 +1,22 @@
+# Don't copy these into the Docker image (saves space and build time)
+.git
+.github
+.gitignore
+__pycache__
+*.pyc
+*.pyo
+.venv
+venv
+terraform
+helm
+kubernetes
+argocd
+loadtest
+monitoring
+tests
+*.md
+.dockerignore
+Dockerfile
+docker-compose.yml
+kind-cluster.yaml
+Makefile
