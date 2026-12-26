@@ -1,0 +1,54 @@
+# Docker Compose file — defines our local development environment
+# Run with: docker compose up --build
+
+services:
+  # ─────────────────────────────────────────────────────
+  # PostgreSQL Database
+  # This is the same PostgreSQL you work with at work,
+  # just running inside a container instead of on a server.
+  # ─────────────────────────────────────────────────────
+  db:
+    image: postgres:16 # Official PostgreSQL 16 image
+    container_name: platform-db
+    environment:
+      POSTGRES_USER: devops # Database username
+      POSTGRES_PASSWORD: devops123 # Database password
+      POSTGRES_DB: platform # Database name to create
+    ports:
+      - "5432:5432" # Expose on localhost:5432
+    volumes:
+      - pgdata:/var/lib/postgresql/data # Persist data (survives container restart)
+    healthcheck:
+      # Docker will run this command every 10s to check if PostgreSQL is ready
+      # Similar to: tnsping or pg_isready
+      test: [ "CMD-SHELL", "pg_isready -U devops -d platform" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s # Give PostgreSQL 30s to start up
+
+  # ─────────────────────────────────────────────────────
+  # Our FastAPI Application
+  # ─────────────────────────────────────────────────────
+  app:
+    build:
+      context: . # Build using the Dockerfile in current dir
+      dockerfile: Dockerfile
+    container_name: platform-app
+    ports:
+      - "8000:8000" # Access the API at http://localhost:8000
+    environment:
+      # This tells our app how to connect to PostgreSQL
+      # Notice the hostname is "db" — that's the service name above.
+      # Docker Compose creates a private network where containers
+      # can reach each other by service name.
+      DATABASE_URL: postgresql://devops:devops123@db:5432/platform
+    depends_on:
+      db:
+        condition: service_healthy # Wait for PostgreSQL to be ready first
+    restart: unless-stopped # Auto-restart if the app crashes
+
+# Named volume — persists data even when containers are destroyed
+volumes:
+  pgdata:
+    name: devops-platform-pgdata
