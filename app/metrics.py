@@ -62,17 +62,19 @@ db_errors_total = Counter(
     ["error_type"]       # Label: connection_error, query_error, timeout, etc.
 )
 
+
 def update_connection_pool_metrics():
     """
     Update the connection pool metrics.
     Called periodically to report pool health.
-    
+
     This is exactly like monitoring V$SESSION in Oracle —
     but for the application's connection pool.
     """
     pool = engine.pool
     db_connections_active.set(pool.checkedout())     # Connections in use
     db_connections_available.set(pool.checkedin())    # Connections idle in pool
+
 
 def update_server_count_metrics(db):
     """
