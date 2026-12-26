@@ -1,0 +1,77 @@
+# ═══════════════════════════════════════════════════════════════════
+# PostgreSQL Exporter
+#
+# This container connects to your PostgreSQL database and translates
+# its internal metrics into Prometheus format.
+#
+# Metrics it exposes:
+# - pg_stat_activity (active connections, query states)
+# - pg_stat_database (transactions, cache hit ratio)
+# - pg_stat_user_tables (table sizes, dead tuples)
+# - pg_settings (PostgreSQL configuration)
+# - And many more...
+#
+# Think of it as an OEM agent for PostgreSQL → Prometheus.
+# ═══════════════════════════════════════════════════════════════════
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-exporter
+  labels:
+    app: postgres-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-exporter
+  template:
+    metadata:
+      labels:
+        app: postgres-exporter
+      annotations:
+        # These annotations tell Prometheus to automatically scrape this pod
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9187"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: postgres-exporter
+          image: prometheuscommunity/postgres-exporter:v0.15.0
+          ports:
+            - containerPort: 9187
+              name: metrics
+          env:
+            - name: DATA_SOURCE_URI
+              value: "platform-postgres:5432/platform?sslmode=disable"
+            - name: DATA_SOURCE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: devops-platform-db-secret
+                  key: POSTGRES_USER
+            - name: DATA_SOURCE_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: devops-platform-db-secret
+                  key: POSTGRES_PASSWORD
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+---
+# Service for the exporter so Prometheus can find it
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-exporter
+  labels:
+    app: postgres-exporter
+spec:
+  ports:
+    - port: 9187
+      targetPort: 9187
+      name: metrics
+  selector:
+    app: postgres-exporter
